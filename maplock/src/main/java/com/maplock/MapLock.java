@@ -33,11 +33,15 @@ public class MapLock implements ModInitializer {
                     .executes(ctx -> unlock(ctx, heldMapId(ctx)))
                     .then(Commands.argument("id", IntegerArgumentType.integer(0))
                         .executes(ctx -> unlock(ctx, IntegerArgumentType.getInteger(ctx, "id")))))
+                .then(Commands.literal("area").executes(MapLock::lockArea))
+                .then(Commands.literal("unarea").executes(MapLock::unlockArea))
                 .then(Commands.literal("info").executes(MapLock::info))
                 .then(Commands.literal("list").executes(MapLock::list))));
 
         LOGGER.info("MapLock загружен");
     }
+
+    // ---------- карты ----------
 
     /** id карты в главной руке игрока, или -1. */
     private static int heldMapId(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
@@ -54,8 +58,7 @@ public class MapLock implements ModInitializer {
     private static int lockHeld(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         int id = heldMapId(ctx);
         if (id < 0) return 0;
-        UUID owner = LockStorage.owner(id);
-        if (owner != null) {
+        if (LockStorage.owner(id) != null) {
             ctx.getSource().sendFailure(Component.literal("Карта #" + id + " уже защищена от копирования."));
             return 0;
         }
@@ -72,7 +75,6 @@ public class MapLock implements ModInitializer {
             src.sendFailure(Component.literal("Карта #" + id + " не защищена."));
             return 0;
         }
-        // Снять защиту может владелец или консоль сервера.
         boolean console = src.getEntity() == null;
         if (!console && !src.getPlayerOrException().getUUID().equals(owner)) {
             src.sendFailure(Component.literal("Снять защиту с карты #" + id + " может только тот, кто её поставил."));
@@ -83,23 +85,70 @@ public class MapLock implements ModInitializer {
         return 1;
     }
 
-    private static int info(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        int id = heldMapId(ctx);
-        if (id < 0) return 0;
-        boolean locked = LockStorage.isLocked(id);
+    // ---------- зоны ----------
+
+    private static String bounds(ServerPlayer p) {
+        int cx = LockStorage.cell(p.getBlockX()), cz = LockStorage.cell(p.getBlockZ());
+        int x1 = cx * 128 - 64, z1 = cz * 128 - 64;
+        return "X " + x1 + ".." + (x1 + 127) + ", Z " + z1 + ".." + (z1 + 127);
+    }
+
+    private static int lockArea(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer p = ctx.getSource().getPlayerOrException();
+        String key = LockStorage.areaKey(p.level(), p.getBlockX(), p.getBlockZ());
+        if (LockStorage.areaOwner(key) != null) {
+            ctx.getSource().sendFailure(Component.literal("Эта зона уже защищена (" + bounds(p) + ")."));
+            return 0;
+        }
+        LockStorage.lockArea(key, p.getUUID());
+        String b = bounds(p);
         ctx.getSource().sendSuccess(() -> Component.literal(
-            "Карта #" + id + (locked ? ": защищена от копирования." : ": не защищена.")), false);
+            "Зона защищена: " + b + ". Другие игроки не смогут здесь заполнять чистые карты."), false);
+        return 1;
+    }
+
+    private static int unlockArea(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer p = ctx.getSource().getPlayerOrException();
+        String key = LockStorage.areaKey(p.level(), p.getBlockX(), p.getBlockZ());
+        UUID owner = LockStorage.areaOwner(key);
+        if (owner == null) {
+            ctx.getSource().sendFailure(Component.literal("Эта зона не защищена."));
+            return 0;
+        }
+        if (!owner.equals(p.getUUID())) {
+            ctx.getSource().sendFailure(Component.literal("Снять защиту с зоны может только тот, кто её поставил."));
+            return 0;
+        }
+        LockStorage.unlockArea(key);
+        String b = bounds(p);
+        ctx.getSource().sendSuccess(() -> Component.literal("С зоны " + b + " снята защита."), false);
+        return 1;
+    }
+
+    // ---------- информация ----------
+
+    private static int info(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer p = ctx.getSource().getPlayerOrException();
+        boolean area = LockStorage.areaOwner(LockStorage.areaKey(p.level(), p.getBlockX(), p.getBlockZ())) != null;
+        MapId id = p.getMainHandItem().get(DataComponents.MAP_ID);
+        String mapText = id == null ? "в руке нет заполненной карты"
+            : "карта #" + id.id() + (LockStorage.isLocked(id.id()) ? " защищена" : " не защищена");
+        String text = "Зона " + bounds(p) + (area ? " защищена" : " не защищена") + "; " + mapText + ".";
+        ctx.getSource().sendSuccess(() -> Component.literal(text), false);
         return 1;
     }
 
     private static int list(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack src = ctx.getSource();
         UUID me = src.getEntity() == null ? null : src.getEntity().getUUID();
-        StringBuilder sb = new StringBuilder();
+        StringBuilder maps = new StringBuilder();
         LockStorage.all().forEach((id, owner) -> {
-            if (me == null || me.equals(owner)) sb.append(sb.isEmpty() ? "#" : ", #").append(id);
+            if (me == null || me.equals(owner)) maps.append(maps.isEmpty() ? "#" : ", #").append(id);
         });
-        String text = sb.isEmpty() ? "Защищённых карт нет." : "Защищённые карты: " + sb;
+        long areas = LockStorage.allAreas().values().stream()
+            .filter(owner -> me == null || me.equals(owner)).count();
+        String text = (maps.isEmpty() ? "Защищённых карт нет." : "Защищённые карты: " + maps + ".")
+            + " Защищённых зон: " + areas + ".";
         src.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }
