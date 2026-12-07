@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "com.maplock.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "CartographyTableMenuMixin",
+    "MapCloningRecipeMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

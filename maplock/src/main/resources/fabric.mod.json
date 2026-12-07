@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "maplock",
+  "version": "${version}",
+  "name": "MapLock",
+  "description": "Запрет копирования карт по команде /maplock.",
+  "authors": ["you"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.maplock.MapLock"]
+  },
+  "mixins": ["maplock.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "fabric-api": "*",
+    "minecraft": "~26.3",
+    "java": ">=25"
+  }
+}
